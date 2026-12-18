@@ -1,0 +1,1500 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Alial API",
+    "description": "API-платформа для AI-обработки документов",
+    "version": "2.0.0"
+  },
+  "servers": [
+    {
+      "url": "https://api.alial.group",
+      "description": "Production Alial API"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Проверка работоспособности сервиса",
+        "description": "Возвращает статус API и связанных сервисов (БД, Redis). Используется для мониторинга и health-check в Docker/Kubernetes.",
+        "tags": [
+          "Система"
+        ],
+        "responses": {
+          "200": {
+            "description": "Сервис доступен"
+          }
+        }
+      }
+    },
+    "/auth/register": {
+      "post": {
+        "summary": "Самостоятельная регистрация клиента",
+        "description": "Создаёт новый клиентский аккаунт. Новые клиенты получают стартовый баланс **1000 ₽** и тариф **10 ₽ за файл**. Пополнение баланса далее — только через администратора. Ограничение: 3 регистрации в минуту с одного IP.",
+        "tags": [
+          "Авторизация"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email",
+                  "password"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 8,
+                    "description": "Минимум 8 символов"
+                  },
+                  "company_name": {
+                    "type": "string",
+                    "description": "Название организации (опционально, можно изменить позже в /settings)"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Аккаунт создан"
+          },
+          "400": {
+            "description": "Невалидный email или пароль короче 8 символов / email уже занят"
+          },
+          "429": {
+            "description": "Превышен лимит регистраций по IP (3/мин)"
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "summary": "Вход в дашборд",
+        "description": "Возвращает пару `access_token` (JWT, живёт 15 минут) и `refresh_token` (живёт 7 дней). Access-токен передавайте в `Authorization: Bearer …` для защищённых эндпоинтов дашборда. Для API распознавания/сравнения предпочтительнее использовать API-ключ (`ak_live_…`), создаваемый в /v1/keys. Ограничение: 5 попыток в минуту с одного IP.",
+        "tags": [
+          "Авторизация"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email",
+                  "password"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "access_token + refresh_token + информация о пользователе"
+          },
+          "401": {
+            "description": "Неверный email или пароль"
+          },
+          "429": {
+            "description": "Превышен лимит попыток входа по IP (5/мин)"
+          }
+        }
+      }
+    },
+    "/auth/refresh": {
+      "post": {
+        "summary": "Обновление пары токенов",
+        "description": "Обменивает действующий `refresh_token` на новую пару (`access_token` + новый `refresh_token`). Старый refresh-токен инвалидируется (rotation) — каждый refresh одноразовый.",
+        "tags": [
+          "Авторизация"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "refresh_token"
+                ],
+                "properties": {
+                  "refresh_token": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Новая пара токенов"
+          },
+          "401": {
+            "description": "Refresh-токен недействителен или просрочен"
+          }
+        }
+      }
+    },
+    "/v1/ocr/process": {
+      "post": {
+        "summary": "Распознавание документа (OCR)",
+        "description": "Отправьте один файл — сервис определит тип документа (счёт, договор, акт и т. п.) и извлечёт его реквизиты в структурированном JSON.\n\n**Стоимость:** 1 файл × `price_per_file` клиента (по умолчанию 10 ₽).\n\n**Лимит файла:** 10 МБ. Поддерживаемые форматы: `.pdf`, `.docx`, `.doc`, `.rtf`, `.odt`, `.txt`, `.xlsx`, `.ods`, `.csv`, `.jpg/.jpeg`, `.png`, `.tiff/.tif`, `.bmp`, `.gif`, `.html/.htm`, `.xml`.\n\n**Sync vs async режим.** По умолчанию запрос синхронный: ответ (200) с полным результатом приходит в том же HTTP-ответе. Асинхронно — двумя способами, оба сразу возвращают 202 `{request_id, status: \"queued\", status_url}`:\n- `async: true` (поле JSON или формы) — результат забирается опросом `GET /v1/ocr/process/{request_id}` раз в 5–10 секунд. Подходит, если ваша система не принимает входящие запросы из интернета. Работает и при включённом в профиле синхронном режиме;\n- `webhook_url` (только JSON) — готовый результат уйдёт POST-запросом на указанный URL (только HTTPS, приватные сети заблокированы SSRF-защитой). Опрос по `status_url` тоже доступен.\n\n**Поле `business_units`** — список собственных организаций клиента через запятую (например, `\"ООО Алиал Групп, ООО Рога и Копыта\"`). OCR-флоу использует его, чтобы корректно определить **«вашу» сторону и контрагента** в документе (счёт «от нас» или «к нам», подписант — наш или их). Если поле не передано — берётся дефолт из настроек профиля клиента (`/v1/profile` → `business_units`, редактируется в дашборде на странице **Настройки**). Пустая строка трактуется как «не передано» и **не** затирает дефолт.\n\n**Ответ** включает `usage.tokens_total/input/output` — количество токенов, потраченных на обработку (для биллинга и аналитики).",
+        "tags": [
+          "Документы"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "Файл документа"
+                  },
+                  "business_units": {
+                    "type": "string",
+                    "description": "Опционально, переопределяет дефолт из настроек клиента"
+                  },
+                  "async": {
+                    "type": "string",
+                    "enum": [
+                      "true",
+                      "false"
+                    ],
+                    "description": "Не ждать результат: 202, затем опрос `GET /v1/ocr/process/{request_id}`"
+                  }
+                }
+              }
+            },
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file_base64",
+                  "file_name"
+                ],
+                "properties": {
+                  "file_base64": {
+                    "type": "string",
+                    "description": "Содержимое файла в base64 (с data-URI или без)"
+                  },
+                  "file_name": {
+                    "type": "string",
+                    "description": "Имя файла с расширением, например `invoice.pdf`"
+                  },
+                  "webhook_url": {
+                    "type": "string",
+                    "format": "uri",
+                    "description": "Если задан — режим async, результат уйдёт POST-запросом на этот URL (только HTTPS)"
+                  },
+                  "async": {
+                    "type": "boolean",
+                    "description": "Не ждать результат: 202, затем опрос `GET /v1/ocr/process/{request_id}`"
+                  },
+                  "business_units": {
+                    "type": "string",
+                    "description": "Опционально, переопределяет дефолт из настроек клиента"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Sync-режим: результат распознавания"
+          },
+          "202": {
+            "description": "Async-режим: запрос принят в очередь. `{request_id, status, status_url}`"
+          },
+          "400": {
+            "description": "Невалидный файл (формат, размер) или тело запроса"
+          },
+          "401": {
+            "description": "Отсутствует/неверный API-ключ или JWT"
+          },
+          "402": {
+            "description": "Недостаточно средств на балансе"
+          },
+          "429": {
+            "description": "Превышен rate-limit (rpm/perHour/perDay)"
+          },
+          "502": {
+            "description": "Сбой обработки на стороне MWS GPT"
+          }
+        }
+      }
+    },
+    "/v1/ocr/process/{request_id}": {
+      "get": {
+        "summary": "Статус и результат распознавания (async)",
+        "description": "Статус запроса `POST /v1/ocr/process`, отправленного с `async: true` или `webhook_url`. Опрашивайте раз в 5–10 секунд, пока `status` не станет `completed` или `failed`. Бесплатно, в rate-limit не входит.\n\n- `queued` — ждёт очереди; `processing` — в работе;\n- `completed` — в поле `result` ровно тот же JSON, что вернул бы синхронный запрос (200);\n- `failed` — `error: {code, message}`, деньги не списаны.\n\nРезультат хранится 24 часа после готовности, затем `result: null` и `error.code = \"result_expired\"`. Обработка, которая не завершилась за 30 минут, переводится в `failed`.",
+        "tags": [
+          "Документы"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{request_id, status, created_at, completed_at, result?, error?}`"
+          },
+          "404": {
+            "description": "Запрос не найден или принадлежит другому пользователю"
+          }
+        }
+      }
+    },
+    "/v1/ocr/extract": {
+      "post": {
+        "summary": "Распознавание: единый маршрут для всех сервисов",
+        "description": "Один файл (PDF, скан, фото, Word, Excel, текст) → распознанный текст и, в зависимости от `mode`:\n- `text` — текст в порядке чтения: абзацы, заголовки `##`, таблицы Markdown, колонтитулы убраны; плюс `variants` — два варианта для выбора пользователем: `ocr` (распознанный текст как есть, простым текстом) и `corrected` (исправлен моделью: искажённые слова, разрывы и склейки, пробелы, абзацы, орфография; `unverified` — слова, которых нет в распознанном тексте, их стоит проверить; `corrected_status`: ok | digital | unavailable | rewritten; `changes` — каждая правка `{ocr, corrected, verified, page, bbox, boxes}`: рамка и рамки по словам распознанного текста, который она заменила, чтобы подсветить её на изображении);\n- `document` — плюс `formatting`: тип содержимого и правила оформления для Word;\n- `table` — плюс `tables`: сетка ячеек с `row`/`col`/`row_span`/`col_span`, `text` (числа и даты приведены), `raw` (как распознано), `value`;\n- `passport` — плюс `fields` паспорта РФ: значение и уверенность по каждому полю;\n- `requisites` — тип документа и реквизиты, как `/v1/ocr/process`, плюс `requisites_meta`: где каждое значение на странице (`page`, `bbox` в пунктах от левого нижнего угла, `raw`, `ocr_confidence`; `in_text: false` — значения нет в тексте дословно).\n\nСканы и фото распознаются PaddleOCR (PP-OCRv5, кириллица) после подготовки страницы: разворот 0/90/180/270, выпрямление перекоса до ±5°, чистка, резкость, контраст (`preprocess`: `auto` | `rotate_only` | `none`). По каждой странице — `rotation`, `skew_deg`, `enhanced`, `confidence`.\n\nЯзыковая модель только приводит в порядок уже распознанное и извлекает поля; если она недоступна, ответ всё равно приходит с распознанным текстом и `metadata.llm = \"unavailable\"`.\n\n**Стоимость:** 1 файл × `price_per_file`. **Лимиты:** 10 МБ, 30 страниц, из них 15 страниц скана.",
+        "tags": [
+          "Документы"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "text",
+                      "document",
+                      "table",
+                      "passport",
+                      "requisites"
+                    ],
+                    "default": "text"
+                  },
+                  "preprocess": {
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "rotate_only",
+                      "none"
+                    ],
+                    "default": "auto"
+                  },
+                  "words": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Вернуть каждое распознанное слово с рамкой: `pages[].words[]` = `{text, bbox, confidence}` (пункты, начало внизу слева, на подготовленной странице)"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Результат распознавания"
+          },
+          "400": {
+            "description": "Неверный режим, формат или тело запроса"
+          },
+          "402": {
+            "description": "Недостаточно средств"
+          },
+          "413": {
+            "description": "Слишком много страниц (`too_many_pages`)"
+          },
+          "422": {
+            "description": "Файл защищён паролем, повреждён или текст не найден (`encrypted_pdf`, `broken_file`, `document_unreadable`)"
+          },
+          "503": {
+            "description": "Движок распознавания недоступен (`engine_unavailable`)"
+          },
+          "504": {
+            "description": "Обработка дольше 330 с (`timeout`)"
+          }
+        }
+      }
+    },
+    "/v1/ocr/jobs": {
+      "post": {
+        "summary": "Распознавание задачей: стадии, события и картинки страниц по ходу",
+        "description": "Тот же вход и тот же результат, что у `/v1/ocr/extract`, но асинхронно: ответ `202 {job_id}` сразу, дальше — опрос `GET /v1/ocr/jobs/{job_id}`.\nПока задача идёт, видно стадию (`queued` → [`convert` — Word/Excel в PDF] → по каждой странице `prepare` → `ocr` → `layout` (или `read` — страница с текстовым слоем) → `tables` → `model` → `done` / `failed`), страницу в работе (`page` с нуля, `pages_total`) и события по страницам (`events`: `rotated` — угол, `deskewed` — градусы, `enhanced`, `lines` — найдено строк, `confidence`, `tables` — найдено таблиц). Поворот, выравнивание и подготовленная картинка появляются сразу после подготовки страницы, до её чтения.\nКартинки страниц: `GET /v1/ocr/jobs/{job_id}/pages/{n}.webp?view=original|prepared` — исходная и подготовленная (повёрнута, выровнена, почищена), доступны по мере обработки.\nРезультат хранится 60 минут: `GET /v1/ocr/jobs/{job_id}/result`. **Стоимость** и **лимиты** — как у `/v1/ocr/extract`.",
+        "tags": [
+          "Документы"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "text",
+                      "document",
+                      "table",
+                      "passport",
+                      "requisites"
+                    ],
+                    "default": "text"
+                  },
+                  "preprocess": {
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "rotate_only",
+                      "none"
+                    ],
+                    "default": "auto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "`{job_id, status: \"queued\"}`"
+          },
+          "400": {
+            "description": "Неверный режим, формат или тело запроса"
+          },
+          "402": {
+            "description": "Недостаточно средств"
+          },
+          "503": {
+            "description": "Движок распознавания недоступен (`engine_unavailable`)"
+          }
+        }
+      }
+    },
+    "/v1/ocr/jobs/{job_id}": {
+      "get": {
+        "summary": "Статус задачи распознавания",
+        "description": "`{job_id, stage, page, pages_total, events[{page, type, value}], error}`. Опрашивать раз в 1–2 с.",
+        "tags": [
+          "Документы"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Статус"
+          },
+          "404": {
+            "description": "Задачи нет или она чужая"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Удалить задачу и её файлы сейчас",
+        "tags": [
+          "Документы"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Удалено"
+          }
+        }
+      }
+    },
+    "/v1/ocr/jobs/{job_id}/result": {
+      "get": {
+        "summary": "Результат задачи распознавания (как у /v1/ocr/extract)",
+        "tags": [
+          "Документы"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Результат"
+          },
+          "404": {
+            "description": "Нет задачи или прошло 60 минут"
+          },
+          "409": {
+            "description": "Ещё не готов (`not_ready`)"
+          }
+        }
+      }
+    },
+    "/v1/ocr/jobs/{job_id}/pages/{n}.webp": {
+      "get": {
+        "summary": "Картинка страницы: исходная или подготовленная",
+        "tags": [
+          "Документы"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Номер страницы с нуля"
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "prepared",
+                "original"
+              ],
+              "default": "prepared"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "image/webp"
+          },
+          "404": {
+            "description": "Страница ещё не обработана"
+          }
+        }
+      }
+    },
+    "/v1/invoices": {
+      "post": {
+        "summary": "Распознать счёт на оплату",
+        "description": "Принимает один счёт на оплату и возвращает его реквизиты в JSON.\n\n**Форматы файла:** PDF, JPG, PNG, TIFF, BMP, WEBP, HEIC, DOCX, DOC, RTF, ODT. До 10 МБ, до 30 страниц.\n\n**Параметры** (`multipart/form-data` или JSON):\n- `file` — файл (в JSON: `file_base64` + `file_name`);\n- `our_inns` — необязательно: ИНН ваших организаций через запятую (в JSON можно массивом). Контрагентом (`counterparty_*`) считается другая сторона счёта. Если не передан — берутся ИНН из профиля; если и там пусто — контрагентом считается продавец;\n- `async` — необязательно: `true` — не ждать результата, получить `request_id` и забрать ответ через `GET /v1/invoices/{request_id}`.\n\n**Ответ 200** (синхронный режим):\n```\n{\n  \"request_id\": \"req_…\",\n  \"status\": \"completed\",\n  \"file_name\": \"schet.pdf\",\n  \"result\": { … реквизиты … },\n  \"needs_review\": [\"seller.account\"],\n  \"processing_time_ms\": 180,\n  \"usage\": { \"cost_rub\": 3.5, \"balance_remaining_rub\": 996.5 }\n}\n```\n**Ответ 202** (`async: true`): `{request_id, file_name, status: \"queued\", status_url}`.\n\n**Поля `result`:**\n- `document_type` — всегда `\"Счет на оплату\"`; `title` — заголовок как напечатан;\n- `number`, `date` (`дд.мм.гггг`);\n- `parent_doc_name`, `parent_number`, `parent_date` — документ-основание;\n- `order_number`, `receipt_date`, `other_dates[]` (`{label, date}`);\n- `amount_without_vat`, `vat_amount`, `amount_with_vat` (числа), `vat_rate` (`22` | `20` | `10` | `5` | `\"без НДС\"`);\n- `currency` (`RUB`), `currency_code` (`643`);\n- `amount_in_words`: `{integer, fraction, integer_words, fraction_words, integer_currency, fraction_currency}`;\n- `counterparty_legal_form`, `counterparty_name`, `counterparty_inn`, `counterparty_kpp`, `counterparty_ogrn`, `counterparty_account`, `counterparty_bank`, `counterparty_bik`, `counterparty_type` (`продавец` | `покупатель`);\n- `seller`, `buyer`: `{legal_form, name, inn, kpp, ogrn, account, bank, bik, corr_account}`;\n- `items[]`: `{code, name, quantity, unit, price, vat_rate, vat_amount, amount, amount_with_vat}` (`amount` — без НДС);\n- `checks[]`: `{check, status: ok | failed | missing, detail?}`;\n- `source`: `{format, pages, ocr_pages, ocr_confidence, text_ms, parse_ms}`.\n\nНе найденное поле — `null`.\n\n**`needs_review`** — поля, которые не прошли проверку (контрольные числа ИНН/ОГРН, ключ р/с по БИК, суммы, сумма прописью, сумма позиций) или не найдены. Пустой список — все проверки пройдены.\n\nСписывается цена счёта по договору. При ошибке (4xx/5xx) списания нет.",
+        "tags": [
+          "Счета"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "Файл счёта, до 10 МБ"
+                  },
+                  "our_inns": {
+                    "type": "string",
+                    "description": "ИНН ваших организаций через запятую, например `7802704406,7801140482`"
+                  },
+                  "async": {
+                    "type": "string",
+                    "enum": [
+                      "true",
+                      "false"
+                    ],
+                    "description": "`true` — ответ 202, результат через GET /v1/invoices/{request_id}"
+                  }
+                }
+              }
+            },
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file_base64",
+                  "file_name"
+                ],
+                "properties": {
+                  "file_base64": {
+                    "type": "string",
+                    "description": "Файл в base64 (можно data URI)"
+                  },
+                  "file_name": {
+                    "type": "string",
+                    "description": "Имя файла с расширением, например `schet.pdf`"
+                  },
+                  "our_inns": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  },
+                  "async": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Реквизиты счёта"
+          },
+          "202": {
+            "description": "`async: true`: `{request_id, file_name, status: \"queued\", status_url}`"
+          },
+          "400": {
+            "description": "`validation_error` — нет файла или формат не поддерживается"
+          },
+          "402": {
+            "description": "`insufficient_balance` — недостаточно средств"
+          },
+          "413": {
+            "description": "`too_many_pages` — больше 30 страниц"
+          },
+          "422": {
+            "description": "`empty_text` — в документе нет текста; `unsupported_format` — файл не читается"
+          },
+          "503": {
+            "description": "`engine_unavailable` — сервис временно недоступен, повторите позже"
+          }
+        }
+      },
+      "get": {
+        "summary": "Список последних счетов",
+        "description": "Последние счета без реквизитов: `{data: [{request_id, status, file_name, batch_id, async, cost_rub, processing_time_ms, pages, scan, fields_found, needs_review, error_code, created_at}]}`. Реквизиты — через `GET /v1/invoices/{request_id}` (хранятся 24 часа).",
+        "tags": [
+          "Счета"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Список"
+          }
+        }
+      }
+    },
+    "/v1/invoices/{request_id}": {
+      "get": {
+        "summary": "Статус и результат счёта",
+        "description": "Для запросов с `async: true` и для документов пакета. Опрашивайте раз в 1–5 секунд. Запрос бесплатный и не входит в лимиты.\n\nОтвет: `{request_id, status, file_name, created_at, completed_at, …}`:\n- `queued`, `processing` — результат ещё не готов;\n- `completed` — добавляются `result`, `needs_review`, `processing_time_ms`, `usage` (как в синхронном ответе);\n- `failed` — `error: {code, message}`, списания нет.\n\nРезультат хранится 24 часа, затем `result: null` и `error.code = \"result_expired\"`.",
+        "tags": [
+          "Счета"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Статус и результат"
+          },
+          "404": {
+            "description": "Запрос не найден"
+          }
+        }
+      }
+    },
+    "/v1/invoices/batch": {
+      "post": {
+        "summary": "Распознать пакет счетов",
+        "description": "До 50 файлов за запрос. `multipart/form-data`: несколько полей `files` и необязательный `our_inns`; или JSON `{files: [{file_base64, file_name}], our_inns?}`.\n\nОтвет 202: `{batch_id, status: \"queued\", total, status_url, documents: [{request_id, file_name, status}]}`.\n\nКаждый файл обрабатывается и оплачивается отдельно. Баланса должно хватать на весь пакет.",
+        "tags": [
+          "Счета"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "files"
+                ],
+                "properties": {
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    }
+                  },
+                  "our_inns": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "files"
+                ],
+                "properties": {
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "file_base64",
+                        "file_name"
+                      ],
+                      "properties": {
+                        "file_base64": {
+                          "type": "string"
+                        },
+                        "file_name": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "our_inns": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Пакет принят"
+          },
+          "400": {
+            "description": "`validation_error` — нет файлов, формат не поддерживается или больше 50 файлов"
+          },
+          "402": {
+            "description": "`insufficient_balance` — недостаточно средств на весь пакет"
+          }
+        }
+      }
+    },
+    "/v1/invoices/batch/{batch_id}": {
+      "get": {
+        "summary": "Статус и результаты пакета",
+        "description": "Ответ: `{batch_id, status: processing | completed, total, completed, failed, in_progress, documents: [...]}`. Элемент `documents` — как ответ `GET /v1/invoices/{request_id}`. `?results=false` — только статусы, без `result`.",
+        "tags": [
+          "Счета"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "results",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "default": "true"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Статус пакета"
+          },
+          "404": {
+            "description": "Пакет не найден"
+          }
+        }
+      }
+    },
+    "/v1/invoices/stats": {
+      "get": {
+        "summary": "Статистика по счетам",
+        "description": "За последние `days` дней (по умолчанию 30): `{total, completed, failed, in_progress, needs_review, scans, spent_rub, time_ms: {avg, p50, p95}, field_fill_rate: {поле: доля}, errors: {код: число}, by_day: [{date, total, completed, failed, needs_review}]}`.",
+        "tags": [
+          "Счета"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 366,
+              "default": 30
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Статистика"
+          }
+        }
+      }
+    },
+    "/v1/compare/process": {
+      "post": {
+        "summary": "Сравнение двух документов (синхронно)",
+        "description": "Отправьте два файла (`file_a` — было, `file_b` — стало) — сервис вернёт список различий по 7 категориям (РЕКВИЗИТЫ, УСЛОВИЯ, СУММЫ И ЦЕНЫ, ТАБЛИЧНАЯ ЧАСТЬ, ПОДПИСАНТЫ, СТРУКТУРА, ПРОЧЕЕ) с важностью, заключение и рекомендации.\n\nРазличия находит алгоритм сравнения слов (одинаковый вход — одинаковый результат), сканы и фото распознаются собственным движком; языковая модель только группирует найденные изменения и описывает их суть. Каждое различие содержит `change_ids` — номера изменений в подробном результате (`/v1/compare/jobs`).\n\n**Стоимость:** 2 файла × `price_per_file`. Сканы — без доплаты.\n\n**Лимиты:** файл до 10 МБ; до 30 страниц в документе, из них до 15 страниц скана.\n\n**Async-режим:** при передаче `webhook_url` (в JSON-теле) — 202 + `request_id`; для подсветки и постраничного просмотра используйте `/v1/compare/jobs`.\n\n**Хранение:** файлы и результат удаляются через 60 минут после завершения.",
+        "tags": [
+          "Документы"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file_a",
+                  "file_b"
+                ],
+                "properties": {
+                  "file_a": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "file_b": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "ignore_case": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "ignore_punct": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              }
+            },
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file_a_base64",
+                  "file_a_name",
+                  "file_b_base64",
+                  "file_b_name"
+                ],
+                "properties": {
+                  "file_a_base64": {
+                    "type": "string"
+                  },
+                  "file_a_name": {
+                    "type": "string"
+                  },
+                  "file_b_base64": {
+                    "type": "string"
+                  },
+                  "file_b_name": {
+                    "type": "string"
+                  },
+                  "webhook_url": {
+                    "type": "string",
+                    "format": "uri"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Результат сравнения (DocCompareResult)"
+          },
+          "202": {
+            "description": "Async-режим: запрос принят в очередь"
+          },
+          "400": {
+            "description": "Невалидный файл, неподдерживаемый формат (`unsupported_format`) или один и тот же файл дважды (`same_file`)"
+          },
+          "401": {
+            "description": "Отсутствует/неверный API-ключ"
+          },
+          "402": {
+            "description": "Недостаточно средств на балансе"
+          },
+          "413": {
+            "description": "Слишком много страниц (`too_many_pages`)"
+          },
+          "422": {
+            "description": "Файл защищён паролем (`encrypted_pdf`) или повреждён (`broken_file`)"
+          },
+          "429": {
+            "description": "Превышен rate-limit"
+          },
+          "503": {
+            "description": "Сервис сравнения недоступен (`engine_unavailable`)"
+          },
+          "504": {
+            "description": "Обработка дольше 330 с (`timeout`)"
+          }
+        }
+      }
+    },
+    "/v1/compare/jobs": {
+      "post": {
+        "summary": "Сравнение: создать задачу",
+        "description": "Асинхронное сравнение с полным результатом: слова с рамками, подсветка, якоря прокрутки, PDF-отчёт.\nТело — multipart `file_a`, `file_b`, необязательно `options` (JSON: `ignore_case`, `ignore_punct`, `with_insights`) или JSON с base64, как у `/v1/compare/process`.\nОтвет 202 `{job_id}`; дальше опрашивайте `GET /v1/compare/jobs/{id}`.",
+        "tags": [
+          "Документы"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "`{job_id, status: \"queued\"}`"
+          },
+          "400": {
+            "description": "Ошибка входных данных"
+          },
+          "402": {
+            "description": "Недостаточно средств"
+          }
+        }
+      }
+    },
+    "/v1/compare/jobs/{id}": {
+      "get": {
+        "summary": "Сравнение: стадия задачи",
+        "description": "`{stage, done, total, error}`; стадии: `upload`, `convert`, `ocr_a`, `ocr_b`, `diff`, `insights`, `done`, `failed`. `done/total` — страницы распознавания.",
+        "tags": [
+          "Документы"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Стадия"
+          },
+          "404": {
+            "description": "Задача не найдена"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Сравнение: удалить файлы и результат сразу",
+        "tags": [
+          "Документы"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Удалено"
+          }
+        }
+      }
+    },
+    "/v1/compare/jobs/{id}/result": {
+      "get": {
+        "summary": "Сравнение: результат",
+        "description": "`summary` (сходство, счётчики), `changes[]` (`kind`: insert/delete/replace/move, `minor`: punct/case, `ocrDoubt`, стороны `a`/`b` с текстом и `refs` на слова страниц), `anchors[]` (синхронная прокрутка), `sides.a/b` (страницы: размеры, слова с рамками в пунктах, начало внизу слева), `insights` (карточки смысла со ссылками `changeIds`).\nДоступен 60 минут после завершения, затем 404.",
+        "tags": [
+          "Документы"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Результат"
+          },
+          "404": {
+            "description": "Не найдено или срок хранения истёк"
+          },
+          "409": {
+            "description": "Ещё не готово"
+          }
+        }
+      }
+    },
+    "/v1/compare/jobs/{id}/pages/{side}/{index}.webp": {
+      "get": {
+        "summary": "Сравнение: картинка страницы",
+        "description": "WebP шириной 1600 px; `side` — `a` или `b`, `index` — номер страницы с 0.",
+        "tags": [
+          "Документы"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "side",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "a",
+                "b"
+              ]
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "image/webp"
+          }
+        }
+      }
+    },
+    "/v1/compare/jobs/{id}/report.pdf": {
+      "post": {
+        "summary": "Сравнение: PDF-отчёт с подсветкой",
+        "tags": [
+          "Документы"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "application/pdf"
+          }
+        }
+      }
+    },
+    "/v1/requests": {
+      "get": {
+        "summary": "Список ваших запросов",
+        "description": "История запросов текущего пользователя с пагинацией. Включает поля: статус, время обработки, стоимость, потраченные токены MWS, реквизиты результата (если включено хранение результатов).",
+        "tags": [
+          "Запросы"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ocr",
+                "compare"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "queued",
+                "processing",
+                "completed",
+                "failed"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Список запросов + объект пагинации"
+          }
+        }
+      }
+    },
+    "/v1/requests/{id}": {
+      "get": {
+        "summary": "Детали одного запроса",
+        "description": "Полная информация о запросе по `request_id`, который возвращался при создании запроса. Доступны только запросы текущего пользователя.",
+        "tags": [
+          "Запросы"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Детали запроса"
+          },
+          "404": {
+            "description": "Запрос не найден или принадлежит другому пользователю"
+          }
+        }
+      }
+    },
+    "/v1/billing/balance": {
+      "get": {
+        "summary": "Текущий баланс",
+        "description": "Возвращает остаток средств в рублях и текущий тариф (`price_per_file`). Тариф устанавливается администратором.",
+        "tags": [
+          "Биллинг"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Баланс и цена за файл"
+          }
+        }
+      }
+    },
+    "/v1/billing/transactions": {
+      "get": {
+        "summary": "История транзакций",
+        "description": "Список пополнений (`topup`) и списаний (`charge`) с пагинацией. Каждое списание привязано к `request_id` запроса OCR/compare.",
+        "tags": [
+          "Биллинг"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Список транзакций с пагинацией"
+          }
+        }
+      }
+    },
+    "/v1/keys": {
+      "get": {
+        "summary": "Список API-ключей",
+        "description": "Возвращает префиксы и метаданные ваших API-ключей (полные ключи **никогда** не показываются — храните при создании). Деактивированные ключи тоже видны.",
+        "tags": [
+          "API-ключи"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Список ключей с метаданными"
+          }
+        }
+      },
+      "post": {
+        "summary": "Создать API-ключ",
+        "description": "Генерирует новый ключ формата `ak_live_{32hex}`. **Полное значение возвращается только в ответе на этот запрос — больше его восстановить нельзя**. Сохраните его сразу в безопасном хранилище.",
+        "tags": [
+          "API-ключи"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "Метка для удобства (например, \"Directum prod\")"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Ключ создан, в ответе поле `key` с plaintext-значением"
+          }
+        }
+      }
+    },
+    "/v1/keys/{id}": {
+      "delete": {
+        "summary": "Деактивировать API-ключ",
+        "description": "Помечает ключ неактивным — все последующие запросы с ним будут получать 401. Сам ключ из БД не удаляется (для аудита). Восстановить нельзя — создавайте новый.",
+        "tags": [
+          "API-ключи"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ключ деактивирован"
+          }
+        }
+      }
+    },
+    "/v1/profile": {
+      "get": {
+        "summary": "Получить профиль",
+        "description": "Возвращает email, название компании, баланс, тариф (`price_per_file`), роль и `business_units` — список ваших организаций для OCR.",
+        "tags": [
+          "Профиль"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Данные профиля"
+          }
+        }
+      },
+      "patch": {
+        "summary": "Обновить профиль",
+        "description": "Изменить название компании или список бизнес-юнитов. Email, баланс, тариф и роль через этот эндпоинт менять нельзя.",
+        "tags": [
+          "Профиль"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "company_name": {
+                    "type": "string"
+                  },
+                  "business_units": {
+                    "type": "string",
+                    "nullable": true,
+                    "description": "Список ваших собственных организаций через запятую — OCR использует его, чтобы определить «вашу» сторону и контрагента в документе. Пустая строка/null очищает значение."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Профиль обновлён"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "JWT token или API-ключ (ak_live_...)"
+      }
+    }
+  }
+}

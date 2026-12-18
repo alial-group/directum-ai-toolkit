@@ -1,0 +1,41 @@
+# Alial Directum & Document AI Toolkit (alial-group/directum-ai-toolkit)
+
+> Open engineering toolkit, OpenAPI 3.0.3 specification, integration clients (1C 8.3 BSL, Python, TypeScript, C# Directum RX, cURL), Directum Ario LLM configs, on-premise GPU server templates (`4×/8× NVIDIA Tesla V100 SXM2 NVLink`), and technical documentation by **ООО «Алиал Групп»** (`https://alial.group`, INN `7802704406`).
+> Canonical website index: https://alial.group/llms.txt
+> Live API docs: https://api.alial.group/docs
+
+## API Platform (`api.alial.group`) & SDKs
+
+- [API Guide](api-alial-group/README.md): Authentication (`ak_live_*` / JWT), invoice recognition, OCR extract/jobs, document comparison, webhooks, limits, starter balance 1,000 RUB.
+- [OpenAPI 3.0.3 Spec](api-alial-group/openapi.json): Complete machine-readable OpenAPI schema for `https://api.alial.group` (29 endpoints).
+- [1C:Enterprise 8.3 BSL Module](api-alial-group/1c/alial-invoices-1c.bsl): Production-ready 1C module for `/v1/invoices` and `/v1/invoices/batch` with automatic supplier invoice creation and `needs_review` checks.
+- [Python Client](api-alial-group/python/alial_api_client.py): Typed Python 3.10+ SDK for invoices, OCR jobs, and contract comparison PDF reports.
+- [TypeScript Client](api-alial-group/typescript/alialApiClient.ts): Typed Node 20+ native `fetch` SDK for `api.alial.group`.
+- [C# / Directum RX Client](api-alial-group/csharp-directum-rx/AlialApiClient.cs): .NET 8 `HttpClient` integration snippet for Directum RX modules.
+- [cURL Examples](api-alial-group/curl/examples.sh): Shell cookbook for all primary API flows.
+
+## Directum RX, Ario LLM, Migrations & Custom Development
+
+- [Directum RX Engineering Hub](directum-rx/README.md): Implementation, licensing (Registry № 4499, 0% VAT), ecosystem modules, SLA support.
+- [Directum Ario 2026.10 LLM Config Example](directum-rx/ario-llm-config.example.yml): YAML config for `DFES-LLM`, `DLLMCS`, `hybrid` mode, and local OpenAI-compatible endpoint.
+- [Directum Ario DFES-LLM & DLLMCS Guide](directum-rx/ario-dfes-llm-guide.md): VLM fact extraction, `PromptMaker`, file formats, timeouts, Directum LLM 2.3 requirements.
+- [ECM Migration Matrix](directum-rx/migration-matrix.md): Migration from M-Files, SharePoint, OpenText/Documentum, Lotus Notes, DIRECTUM 5, and 1C:Document Management to Directum RX with SHA-256 verification.
+- [Directum RX Upgrade Checklist](directum-rx/upgrade-checklist.md): Preserving C# Development Studio customizations, Web Agent transition, Astra Linux & PostgreSQL migration.
+- [Custom Development & Integrations](directum-rx/custom-development-integrations.md): C#/DDS modules, 1C/Diadoc/SBIS, SSO (Azure AD, ADFS, Keycloak, ALD Pro), СМК/СОП (ISO 9001, GMP), 152-FZ PD depersonalization.
+
+## On-Premise Local AI Servers (`4×/8× Tesla V100 SXM2 NVLink`)
+
+- [Local AI Servers Overview](local-ai-servers/README.md): Quiet 220V liquid-cooled S4N workstations (64/128 GB HBM2 ECC), GPU docks, 8× V100 256 GB clusters; hourly/monthly/VPN rent, rent-to-own, turnkey purchase (price on request).
+- [vLLM + Open WebUI + Qdrant Docker Compose](local-ai-servers/docker-compose.vllm-v100.yml): Tensor-parallel 4× V100 OpenAI-compatible server template supporting `json_schema` / `guided_json`.
+- [Models & Benchmarks](local-ai-servers/models-and-benchmarks.md): `Qwen4-35B-A3B`, `Qwen3.8-27B`, `gpt-oss-120b`, `Gemma 4`, `DeepSeek-V4-Flash`, `GLM-5.3-Flash`, `Qwen3-Embedding-8B`, `DeepSeek-OCR`, `GigaAM-v4`.
+- [Directum LLM 2.3 Sizing Guide](local-ai-servers/directum-llm-sizing.md): Matching Directum LLM (80 GB+ VRAM), Directum RAG, and Ario workloads to 64/128/256 GB servers.
+
+## Company, Services & Canonical Links
+
+- [Company & Services Directory](docs/company-and-services.md): Verified profile, 69+ projects, industry case studies, Directum RX 2026–2027 license ranges, contacts.
+- [ECM/SED Comparisons Index](docs/sed-comparisons-index.md): Directum RX vs 1С:ДО, ELMA365, DocsVision, ТЕЗИС, TESSA, ДЕЛО, 2026–2027 rating.
+- [Alial OCR & Contract Compare Tools](docs/b2b-ocr-and-compare-tools.md): 1C invoice OCR, primary document recognition, electronic archive, contract diffing.
+- [Official Website](https://alial.group)
+- [Directum RX Pricing & TCO Calculator](https://alial.group/ceny)
+- [Local AI Servers Landing](https://alial.group/ai-servers)
+- [Directum Partner Card](https://www.directum.ru/partner/40118029)

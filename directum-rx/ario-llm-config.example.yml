@@ -1,0 +1,36 @@
+# Example configuration snippet for Directum Ario 2026.10.1.0 (Directum RX 26.3+)
+# Demonstrates connecting DFES-LLM (Directum Fact Extractor LLM Service) and
+# DLLMCS (Directum LLM Classifier Service) to an on-premise OpenAI-compatible
+# Directum LLM 2.3 / vLLM server (e.g. 4x NVIDIA Tesla V100 32GB NVLink = 128 GB HBM2 ECC).
+#
+# Full guide: ./ario-dfes-llm-guide.md
+# Local AI server sizing: ../local-ai-servers/directum-llm-sizing.md
+# Consulting & turnkey deployment: https://alial.group/ai-servers
+
+common_config:
+  # OpenAI-compatible endpoint supporting json_schema / guided_json
+  # For air-gapped 152-FZ deployments use internal TLS address of your local GPU node
+  ARIO_LLM_ENDPOINT: "https://llm.internal.company.local:8000/v1"
+  ARIO_LLM_MODEL: "Qwen/Qwen3.8-27B-FP8"
+  # Store real key in secret manager / vault; never commit real tokens
+  ARIO_LLM_API_KEY: "${ARIO_LLM_API_KEY}"
+
+ArioSmartService:
+  # Processing mode for fact extraction (DFES-LLM) and classification (DLLMCS):
+  # - classic    : default, rules (DFES-R) + trained ML models (DFES-L) only
+  # - generative : LLM microservices only (PDF, TIFF, JPEG, PNG, BMP, GIF)
+  # - hybrid     : recommended, parallel classic + LLM with confidence merge
+  GENERATIVE_FACT_EXTRACTION_MODE: "hybrid"
+  GENERATIVE_CLASSIFICATION_MODE: "hybrid"
+
+  # Maximum wait time for generative branches before falling back to classic services
+  WaitTimeoutSeconds: 300
+
+  # Relative weighting when Directum Smart Service merges classic & LLM candidates
+  confidence_coefficient: 1.0
+
+# Notes:
+# 1. Office documents (DOC, DOCX, XLS, XLSX, TXT) bypass VLM branches unless
+#    pre-converted to PDF before reaching DFES-LLM / DLLMCS.
+# 2. Custom LLM definitions (JSON) can be generated from >= 5 sample documents
+#    in PromptMaker and published via REST API without restarting Ario services.
